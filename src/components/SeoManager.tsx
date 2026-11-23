@@ -141,6 +141,10 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
             ],
           }
         );
+      } else {
+        path = `/project/${encodeURIComponent(activeProjectSlug)}`;
+        title = `Proyek Tidak Ditemukan — ${ownerName}`;
+        robots = 'noindex, follow';
       }
     } else if (currentView === 'services') {
       path = '/services';
@@ -263,6 +267,10 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
             })),
           });
         }
+      } else {
+        path = `/tutorial/${encodeURIComponent(activeTutorialSlug)}`;
+        title = `Tutorial Tidak Ditemukan — ${ownerName}`;
+        robots = 'noindex, follow';
       }
     } else if (currentView === 'articles') {
       path = '/articles';
@@ -326,6 +334,10 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
             })),
           });
         }
+      } else {
+        path = `/article/${encodeURIComponent(activeArticleSlug)}`;
+        title = `Artikel Tidak Ditemukan — ${ownerName}`;
+        robots = 'noindex, follow';
       }
     } else if (currentView === 'designs') {
       path = '/designs';

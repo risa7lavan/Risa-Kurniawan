@@ -26,16 +26,35 @@
     </script>
     <title>Risa Kurniawan — Web Developer, IT Support &amp; Data Entry</title>
     <meta name="description" content="Portofolio resmi Risa Kurniawan: jasa pembuatan website modern berbantuan AI, solusi teknis IT Support &amp; jaringan, serta layanan Data Entry profesional di Indonesia." />
-    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="robots" id="robots-meta" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="author" content="Risa Kurniawan" />
     <meta name="theme-color" content="#1C1917" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="canonical" href="https://risakurniawan.vercel.app/" />
+    <link rel="canonical" id="canonical-link" href="https://risakurniawan.vercel.app/" />
 
     <!-- Open Graph / Facebook / WhatsApp / LinkedIn -->
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="id_ID" />
-    <meta property="og:url" content="https://risakurniawan.vercel.app/" />
+    <meta property="og:url" id="og-url-meta" content="https://risakurniawan.vercel.app/" />
+    <script>
+      // Set route-accurate canonical, og:url, and robots synchronously before React mounts
+      (function() {
+        try {
+          var base = 'https://risakurniawan.vercel.app';
+          var rawPath = window.location.pathname || '/';
+          var cleanPath = rawPath.replace(/\/+$/, '') || '/';
+          var canonicalHref = base + (cleanPath === '/' ? '/' : cleanPath);
+          var canonicalEl = document.getElementById('canonical-link');
+          if (canonicalEl) canonicalEl.setAttribute('href', canonicalHref);
+          var ogUrlEl = document.getElementById('og-url-meta');
+          if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalHref);
+          if (cleanPath === '/admin' || cleanPath.indexOf('/admin/') === 0) {
+            var robotsEl = document.getElementById('robots-meta');
+            if (robotsEl) robotsEl.setAttribute('content', 'noindex, nofollow');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta property="og:title" content="Risa Kurniawan — Web Developer, IT Support &amp; Data Entry" />
     <meta property="og:description" content="Portofolio resmi Risa Kurniawan: jasa pembuatan website modern berbantuan AI, solusi teknis IT Support &amp; jaringan, serta layanan Data Entry profesional di Indonesia." />
     <meta property="og:image" content="https://risakurniawan.vercel.app/images/hero_creative_workspace_1793775537391.jpg" />
@@ -125,6 +144,24 @@
   </head>
   <body class="bg-[#FBFBFA] text-[#191B1F] antialiased selection:bg-[#BEF264] selection:text-[#0F172A]">
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>Risa Kurniawan — Web Developer, IT Support &amp; Data Entry</h1>
+        <p>Portofolio resmi Risa Kurniawan: jasa pembuatan website modern berbantuan AI, solusi teknis IT Support &amp; jaringan, serta layanan Data Entry profesional di Indonesia.</p>
+        <nav aria-label="Navigasi Halaman Utama">
+          <ul>
+            <li><a href="/">Beranda</a></li>
+            <li><a href="/about">Tentang Risa Kurniawan</a></li>
+            <li><a href="/services">Jasa &amp; Layanan IT</a></li>
+            <li><a href="/projects">Portofolio Proyek Website</a></li>
+            <li><a href="/tutorials">Tutorial &amp; Dokumentasi IT Support</a></li>
+            <li><a href="/articles">Artikel &amp; Wawasan Teknologi</a></li>
+            <li><a href="/designs">Galeri Desain</a></li>
+            <li><a href="/contact">Hubungi Saya</a></li>
+          </ul>
+        </nav>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
