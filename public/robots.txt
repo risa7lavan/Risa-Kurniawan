@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://risakurniawan.vercel.app/sitemap.xml
+Sitemap: https://risakurniawan.web.id/sitemap.xml

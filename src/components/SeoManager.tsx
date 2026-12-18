@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useAppData } from '../context/DataContext';
 
-const SITE_URL = 'https://risakurniawan.vercel.app';
+const SITE_URL = 'https://risakurniawan.web.id';
 const DEFAULT_IMAGE = `${SITE_URL}/images/hero_creative_workspace_1793775537391.jpg`;
 
 interface SeoManagerProps {
