@@ -35,7 +35,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate }) => {
               <div className="space-y-3 sm:space-y-4">
                 {/* Quiet Unboxed Kicker */}
                 <div className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-stone-500">
-                  <span>{profile.heroKicker || 'PORTOFOLIO TEKNOLOGI KREATIF · RUANG KERJA DIGITAL'}</span>
+                  <span>
+                    {profile.heroKicker?.toLowerCase().includes((profile.name || 'risa kurniawan').toLowerCase())
+                      ? profile.heroKicker
+                      : `${profile.name || 'Risa Kurniawan'} · ${profile.heroKicker || 'PORTOFOLIO TEKNOLOGI KREATIF · RUANG KERJA DIGITAL'}`}
+                  </span>
                 </div>
 
                 {/* Main Headline */}
@@ -147,10 +151,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate }) => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl space-y-3">
             <div className="text-xs font-semibold tracking-wider uppercase text-stone-500">
-              01. PENDAHULUAN & PROFIL
+              01. PROFIL RESMI · {(profile.name || 'Risa Kurniawan').toUpperCase()}
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-stone-900 tracking-tight">
-              Menghubungkan Ketepatan Teknis dengan Kepekaan Visual
+              {profile.name || 'Risa Kurniawan'} — Menghubungkan Ketepatan Teknis dengan Kepekaan Visual
             </h2>
             <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
               {profile.aboutShort}

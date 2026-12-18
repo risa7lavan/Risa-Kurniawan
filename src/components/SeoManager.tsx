@@ -48,13 +48,12 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
 
   useEffect(() => {
     const ownerName = profile.name || 'Risa Kurniawan';
-    const brandTitle = profile.brandTitle || 'RISA KURNIAWAN';
+    const brandTitle = profile.name || 'Risa Kurniawan';
 
     let path = '/';
     let title = `${ownerName} — Web Developer, IT Support & Data Entry`;
     let description =
-      profile.heroDescription ||
-      'Portofolio resmi Risa Kurniawan: jasa pembuatan website modern berbantuan AI, solusi teknis IT Support & jaringan, serta layanan Data Entry profesional di Indonesia.';
+      'Website resmi Risa Kurniawan (risakurniawan.web.id) — Web Developer berbantuan AI, IT Support Specialist, dan Data Entry profesional di Indonesia. Jelajahi portofolio, tutorial IT, dan layanan jasa.';
     let ogType = 'website';
     let image = toAbsoluteImageUrl(profile.heroImageUrl);
     let robots = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
@@ -68,18 +67,30 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
       '@type': 'Person',
       '@id': `${SITE_URL}/#person`,
       name: ownerName,
-      alternateName: 'R. Kurniawan',
+      givenName: 'Risa',
+      familyName: 'Kurniawan',
+      alternateName: ['R. Kurniawan', `${ownerName} Web Developer`, `${ownerName} IT Support`],
       url: `${SITE_URL}/`,
+      mainEntityOfPage: { '@id': `${SITE_URL}/#profilepage` },
       image: toAbsoluteImageUrl(profile.avatarUrl || profile.heroImageUrl),
       jobTitle: profile.roleTitle || 'Web Developer · IT Support Specialist · Data Entry Specialist',
       description: profile.aboutShort || description,
       email: profile.email ? `mailto:${profile.email}` : 'mailto:risa7lavan@gmail.com',
       telephone: profile.phone || '+6281297770752',
+      nationality: {
+        '@type': 'Country',
+        name: 'Indonesia',
+      },
       address: {
         '@type': 'PostalAddress',
         addressCountry: 'ID',
         addressLocality: profile.location || 'Indonesia',
       },
+      hasOccupation: [
+        { '@type': 'Occupation', name: 'Web Developer' },
+        { '@type': 'Occupation', name: 'IT Support Specialist' },
+        { '@type': 'Occupation', name: 'Data Entry Specialist' },
+      ],
       sameAs: socialUrls,
       knowsAbout: [
         'Web Development',
@@ -351,7 +362,7 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
       });
     } else if (currentView === 'about') {
       path = '/about';
-      title = `Tentang ${ownerName} — Profil, Keahlian & Perjalanan Karier`;
+      title = `${ownerName} — Profil Resmi, Keahlian & Perjalanan Karier`;
       description = `Kenali profil lengkap ${ownerName} (${profile.roleTitle}): latar belakang teknis, matriks keahlian web development, IT Support, dan data entry.`;
       graph.push(
         personEntity,
@@ -398,7 +409,13 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
           '@type': 'WebSite',
           '@id': `${SITE_URL}/#website`,
           url: `${SITE_URL}/`,
-          name: `${brandTitle} — Ruang Kerja Digital`,
+          name: ownerName,
+          alternateName: [
+            profile.brandTitle || 'RISA KURNIAWAN',
+            'R. Kurniawan',
+            `Portofolio ${ownerName}`,
+            'risakurniawan.web.id',
+          ],
           description,
           inLanguage: 'id-ID',
           publisher: { '@id': `${SITE_URL}/#person` },
@@ -408,7 +425,7 @@ export const SeoManager: React.FC<SeoManagerProps> = ({
           '@type': 'ProfilePage',
           '@id': `${SITE_URL}/#profilepage`,
           url: `${SITE_URL}/`,
-          name: `Portofolio Resmi ${ownerName}`,
+          name: `${ownerName} — Portofolio & Ruang Kerja Digital Resmi`,
           isPartOf: { '@id': `${SITE_URL}/#website` },
           mainEntity: { '@id': `${SITE_URL}/#person` },
         }
