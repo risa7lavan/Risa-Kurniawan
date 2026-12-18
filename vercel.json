@@ -9,14 +9,23 @@
       "schedule": "0 2 * * *"
     }
   ],
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "dist/index.html"
+    }
+  },
   "rewrites": [
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api?path=sitemap.xml"
+    },
     {
       "source": "/api/(.*)",
       "destination": "/api?path=$1"
     },
     {
-      "source": "/((?!api/|images/|assets/|robots\\.txt|sitemap\\.xml|favicon\\.svg|favicon\\.ico|google[a-zA-Z0-9]+\\.html).*)",
-      "destination": "/index.html"
+      "source": "/((?!api/|images/|assets/|robots\\.txt|sitemap\\.xml|index\\.html|favicon\\.svg|favicon\\.ico|google[a-zA-Z0-9]+\\.html).*)",
+      "destination": "/api?path=render-page&route=$1"
     }
   ],
   "headers": [
@@ -51,7 +60,7 @@
         },
         {
           "key": "Cache-Control",
-          "value": "public, max-age=3600, must-revalidate"
+          "value": "public, max-age=60, s-maxage=60, stale-while-revalidate=300"
         }
       ]
     },

@@ -1,9 +1,15 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import fs from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  buildDynamicSitemapXml,
+  injectSeoIntoHtml,
+  resolvePageSeoMetadata,
+} from './src/utils/seoServer';
 
 dotenv.config();
 
@@ -2493,6 +2499,50 @@ app.all('/api/ai/autopilot', async (req, res) => {
 });
 
 // =========================================================================
+// 2.5. DYNAMIC SITEMAP.XML & SERVER-SIDE SEO INJECTION
+// =========================================================================
+async function readContentRowSafe(timeoutMs = 3500): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+  if (!supabaseUrl || !supabaseServiceKey) {
+    return { value: null, loaded: false };
+  }
+  try {
+    const row = await Promise.race([
+      readContentRow(),
+      new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Supabase SEO timeout')), timeoutMs)),
+    ]);
+    return { value: row?.value || null, updated_at: row?.updated_at, loaded: true };
+  } catch (err) {
+    console.warn('[Server SEO] Fallback to baseline data:', err);
+    return { value: null, loaded: false };
+  }
+}
+
+app.get('/sitemap.xml', async (_req, res) => {
+  const { value, updated_at } = await readContentRowSafe(3500);
+  const xml = buildDynamicSitemapXml(value, updated_at);
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+  res.status(200).send(xml);
+});
+
+function isHtmlPageRequest(req: express.Request): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  const reqPath = req.path || '/';
+  if (
+    reqPath.startsWith('/api/') ||
+    reqPath.startsWith('/src/') ||
+    reqPath.startsWith('/@') ||
+    reqPath.startsWith('/node_modules/') ||
+    reqPath.startsWith('/images/') ||
+    reqPath.startsWith('/assets/')
+  ) {
+    return false;
+  }
+  if (path.extname(reqPath)) return false;
+  return true;
+}
+
+// =========================================================================
 // 3. VITE DEV MIDDLEWARE / STATIC FILES
 // =========================================================================
 async function startServer() {
@@ -2503,11 +2553,46 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa'
     });
+
+    app.use(async (req, res, next) => {
+      if (!isHtmlPageRequest(req)) {
+        return next();
+      }
+      try {
+        const templatePath = path.join(__dirname, 'index.html');
+        const rawTemplate = fs.readFileSync(templatePath, 'utf8');
+        const { value, loaded } = await readContentRowSafe(3000);
+        const seo = resolvePageSeoMetadata(req.path, value, loaded);
+        const injectedHtml = injectSeoIntoHtml(rawTemplate, seo);
+        const transformedHtml = await vite.transformIndexHtml(req.originalUrl, injectedHtml);
+
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        if (seo.path === '/admin' || seo.statusCode === 404) {
+          res.setHeader('X-Robots-Tag', seo.robots);
+        }
+        return res.status(seo.statusCode).send(req.method === 'HEAD' ? '' : transformedHtml);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    app.use(express.static(path.join(__dirname, 'dist'), { index: false }));
+    app.get('*', async (req, res) => {
+      const distHtmlPath = path.join(__dirname, 'dist', 'index.html');
+      const rawTemplate = fs.readFileSync(distHtmlPath, 'utf8');
+      const { value, loaded } = await readContentRowSafe(3500);
+      const seo = resolvePageSeoMetadata(req.path, value, loaded);
+      const injectedHtml = injectSeoIntoHtml(rawTemplate, seo);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      if (seo.path === '/admin' || seo.statusCode === 404) {
+        setNoCacheHeaders(res);
+        res.setHeader('X-Robots-Tag', seo.robots);
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+      }
+      res.status(seo.statusCode).send(req.method === 'HEAD' ? '' : injectedHtml);
     });
   }
 

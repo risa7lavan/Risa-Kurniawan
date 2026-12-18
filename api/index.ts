@@ -1,14 +1,24 @@
+import fs from 'node:fs';
+import pathNode from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  buildDynamicSitemapXml,
+  injectSeoIntoHtml,
+  resolvePageSeoMetadata,
+} from '../src/utils/seoServer';
 
 type ApiRequest = {
   method?: string;
   url?: string;
   body?: any;
+  headers?: Record<string, string | string[] | undefined>;
 };
 
 type ApiResponse = {
   status: (code: number) => ApiResponse;
   json: (value: unknown) => void;
+  send?: (value: string) => void;
+  end?: (value?: string) => void;
   setHeader?: (name: string, value: string) => void;
 };
 
@@ -165,6 +175,83 @@ function slugify(text: string): string {
     .replace(/\s+/g, '-');
 }
 
+function sendRaw(res: ApiResponse, code: number, contentType: string, body: string) {
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Content-Type', contentType);
+  }
+  const statusRes = res.status(code);
+  if (typeof statusRes?.send === 'function') {
+    statusRes.send(body);
+  } else if (typeof res.send === 'function') {
+    res.send(body);
+  } else if (typeof res.end === 'function') {
+    res.end(body);
+  }
+}
+
+let cachedIndexTemplate: string | null = null;
+
+async function getHtmlTemplate(req: ApiRequest): Promise<string> {
+  if (cachedIndexTemplate) return cachedIndexTemplate;
+
+  const candidates = [
+    pathNode.join(process.cwd(), 'dist', 'index.html'),
+    pathNode.join(process.cwd(), 'index.html'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const html = fs.readFileSync(filePath, 'utf8');
+        if (html && html.includes('<div id="root">')) {
+          cachedIndexTemplate = html;
+          return html;
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  // Fallback: fetch static index.html from allowed production/Vercel host
+  const rawHostHeader = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
+  const allowedHost = /^(risakurniawan\.web\.id|www\.risakurniawan\.web\.id|[a-z0-9-]+\.vercel\.app)$/i.test(rawHostHeader)
+    ? rawHostHeader
+    : 'risakurniawan.web.id';
+  try {
+    const resp = await fetch(`https://${allowedHost}/index.html`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (resp.ok) {
+      const html = await resp.text();
+      if (html && html.includes('<div id="root">')) {
+        cachedIndexTemplate = html;
+        return html;
+      }
+    }
+  } catch {
+    // Minimal safe shell fallback below
+  }
+
+  return `<!doctype html><html lang="id"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><!-- SEO_META_START --><title>Risa Kurniawan</title><!-- SEO_META_END --><!-- SEO_JSONLD_START --><!-- SEO_JSONLD_END --></head><body><div id="root"></div><!-- SEO_NOSCRIPT_START --><!-- SEO_NOSCRIPT_END --></body></html>`;
+}
+
+async function readContentRowWithTimeout(timeoutMs = 3500): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+  const { isConfigured } = getSupabaseConfig();
+  if (!isConfigured) {
+    return { value: null, loaded: false };
+  }
+  try {
+    const row = await Promise.race([
+      readContentRow(),
+      new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Supabase SEO timeout')), timeoutMs)),
+    ]);
+    return { value: row?.value || null, updated_at: row?.updated_at, loaded: true };
+  } catch (err) {
+    console.warn('[Vercel SEO] Fallback to baseline data:', err);
+    return { value: null, loaded: false };
+  }
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   setNoCacheHeaders(res);
 
@@ -174,6 +261,42 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const path = rewrittenPath
     ? `/api/${normalizedRewritten}`
     : requestUrl.pathname.replace(/\/+$/, '') || '/';
+
+  // 0. DYNAMIC SITEMAP.XML FROM SUPABASE
+  if ((path === '/api/sitemap.xml' || path === '/sitemap.xml') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const { value, updated_at } = await readContentRowWithTimeout(3500);
+    const xml = buildDynamicSitemapXml(value, updated_at);
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    }
+    return sendRaw(res, 200, 'application/xml; charset=utf-8', req.method === 'HEAD' ? '' : xml);
+  }
+
+  // 0.5. SERVER-SIDE SEO META TAG & JSON-LD INJECTION FOR SPA ROUTES
+  if (path === '/api/render-page' && (req.method === 'GET' || req.method === 'HEAD')) {
+    const routeParam = requestUrl.searchParams.get('route') || '';
+    const targetRoute = `/${routeParam.replace(/^\/+/, '')}`;
+    const [{ value, loaded }, template] = await Promise.all([
+      readContentRowWithTimeout(3500),
+      getHtmlTemplate(req),
+    ]);
+    const seo = resolvePageSeoMetadata(targetRoute, value, loaded);
+    const html = injectSeoIntoHtml(template, seo);
+
+    if (typeof res.setHeader === 'function') {
+      if (seo.path === '/admin' || seo.statusCode === 404) {
+        setNoCacheHeaders(res);
+        res.setHeader('X-Robots-Tag', seo.robots);
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+        res.setHeader('CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+        res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+      }
+    }
+    return sendRaw(res, seo.statusCode, 'text/html; charset=utf-8', req.method === 'HEAD' ? '' : html);
+  }
 
   // 1. HEALTH & DIAGNOSTIC ENDPOINT
   if (path === '/api/status' || path === '/api/health') {
