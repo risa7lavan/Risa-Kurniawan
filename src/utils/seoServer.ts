@@ -119,10 +119,14 @@ function toSafeOgImageUrl(imgPath?: string): string {
   if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) {
     return DEFAULT_OG_IMAGE;
   }
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    return trimmed;
+  const normalizedLegacy = trimmed.replace(
+    /^https?:\/\/(?:risakurniawan\.vercel\.app|www\.risakurniawan\.web\.id|risakurniawan\.web\.id|rkurniawan\.my\.id|www\.rkurniawan\.my\.id)(?=\/|$)/i,
+    SITE_URL
+  );
+  if (normalizedLegacy.startsWith('https://') || normalizedLegacy.startsWith('http://')) {
+    return normalizedLegacy;
   }
-  return `${SITE_URL}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  return `${SITE_URL}${normalizedLegacy.startsWith('/') ? '' : '/'}${normalizedLegacy}`;
 }
 
 function safeJsonLdString(jsonObj: Record<string, unknown>): string {
@@ -136,7 +140,8 @@ function normalizeRoutePath(rawPath: string): string {
   const withoutQuery = String(rawPath || '/').split('?')[0].split('#')[0];
   const collapsed = withoutQuery.replace(/\/+/g, '/');
   const trimmed = collapsed.replace(/\/+$/, '');
-  return trimmed || '/';
+  if (!trimmed || trimmed === '/index.html') return '/';
+  return trimmed;
 }
 
 export function buildDynamicSitemapXml(content: any | null, contentUpdatedAt?: string | null): string {
@@ -742,6 +747,8 @@ export function injectSeoIntoHtml(htmlTemplate: string, seo: ServerSeoResult): s
     <meta name="description" content="${safeDesc}" />
     <meta name="robots" id="robots-meta" content="${safeRobots}" />
     <meta name="author" content="Risa Kurniawan" />
+    <meta name="application-name" content="Risa Kurniawan" />
+    <meta name="apple-mobile-web-app-title" content="Risa Kurniawan" />
     <meta name="theme-color" content="#1C1917" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" id="canonical-link" href="${safeCanonical}" />

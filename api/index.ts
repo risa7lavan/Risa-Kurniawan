@@ -273,10 +273,14 @@ function toSafeOgImageUrl(imgPath?: string): string {
   if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) {
     return SEO_DEFAULT_OG_IMAGE;
   }
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    return trimmed;
+  const normalizedLegacy = trimmed.replace(
+    /^https?:\/\/(?:risakurniawan\.vercel\.app|www\.risakurniawan\.web\.id|risakurniawan\.web\.id|rkurniawan\.my\.id|www\.rkurniawan\.my\.id)(?=\/|$)/i,
+    SEO_SITE_URL
+  );
+  if (normalizedLegacy.startsWith('https://') || normalizedLegacy.startsWith('http://')) {
+    return normalizedLegacy;
   }
-  return `${SEO_SITE_URL}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  return `${SEO_SITE_URL}${normalizedLegacy.startsWith('/') ? '' : '/'}${normalizedLegacy}`;
 }
 
 function safeJsonLdString(jsonObj: Record<string, unknown>): string {
@@ -290,7 +294,8 @@ function normalizeSeoRoutePath(rawPath: string): string {
   const withoutQuery = String(rawPath || '/').split('?')[0].split('#')[0];
   const collapsed = withoutQuery.replace(/\/+/g, '/');
   const trimmed = collapsed.replace(/\/+$/, '');
-  return trimmed || '/';
+  if (!trimmed || trimmed === '/index.html') return '/';
+  return trimmed;
 }
 
 const FALLBACK_PROJECTS = [
@@ -1154,7 +1159,7 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse) {
         admin: {
           id: 'admin-alternatif',
           username: 'admin',
-          email: 'admin@rkurniawan.my.id',
+          email: 'admin@risakurniawan.web.id',
           name: 'Admin Alternatif',
           role: 'Admin',
           createdAt: '2026-01-01T00:00:00.000Z',

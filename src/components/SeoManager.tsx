@@ -13,9 +13,16 @@ interface SeoManagerProps {
 
 function toAbsoluteImageUrl(imgPath?: string): string {
   if (!imgPath) return DEFAULT_IMAGE;
-  if (imgPath.startsWith('http://') || imgPath.startsWith('https://')) return imgPath;
-  if (imgPath.startsWith('data:')) return DEFAULT_IMAGE;
-  return `${SITE_URL}${imgPath.startsWith('/') ? '' : '/'}${imgPath}`;
+  const trimmed = imgPath.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return DEFAULT_IMAGE;
+  const normalizedLegacy = trimmed.replace(
+    /^https?:\/\/(?:risakurniawan\.vercel\.app|www\.risakurniawan\.web\.id|risakurniawan\.web\.id|rkurniawan\.my\.id|www\.rkurniawan\.my\.id)(?=\/|$)/i,
+    SITE_URL
+  );
+  if (normalizedLegacy.startsWith('http://') || normalizedLegacy.startsWith('https://')) {
+    return normalizedLegacy;
+  }
+  return `${SITE_URL}${normalizedLegacy.startsWith('/') ? '' : '/'}${normalizedLegacy}`;
 }
 
 function upsertMetaTag(attr: 'name' | 'property', key: string, content: string) {

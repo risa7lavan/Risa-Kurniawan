@@ -337,7 +337,7 @@ app.post('/api/auth/login', async (req, res) => {
         admin: {
           id: 'admin-alternatif',
           username: 'admin',
-          email: 'admin@rkurniawan.my.id',
+          email: 'admin@risakurniawan.web.id',
           name: 'Admin Alternatif',
           role: 'Admin',
           createdAt: '2026-01-01T00:00:00.000Z'

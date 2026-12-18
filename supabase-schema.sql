@@ -1,5 +1,5 @@
 -- =========================================================================
--- SUPABASE DATABASE SCHEMA FOR R. KURNIAWAN (RUANG DIGITAL) CMS
+-- SUPABASE DATABASE SCHEMA FOR RISA KURNIAWAN (risakurniawan.web.id) CMS
 -- =========================================================================
 -- Jalankan seluruh script SQL ini di Supabase SQL Editor:
 -- 1. Buka https://supabase.com/dashboard -> Pilih project Anda
@@ -82,7 +82,7 @@ VALUES (
         {
             "id": "admin-alternatif",
             "username": "admin",
-            "email": "admin@rkurniawan.my.id",
+            "email": "admin@risakurniawan.web.id",
             "password": "admin123",
             "name": "Admin Alternatif",
             "role": "Admin",
