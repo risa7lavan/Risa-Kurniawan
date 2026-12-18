@@ -1,11 +1,6 @@
 import fs from 'node:fs';
 import pathNode from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
-import {
-  buildDynamicSitemapXml,
-  injectSeoIntoHtml,
-  resolvePageSeoMetadata,
-} from '../src/utils/seoServer';
 
 type ApiRequest = {
   method?: string;
@@ -203,6 +198,712 @@ function slugify(text: string): string {
     .replace(/\s+/g, '-');
 }
 
+const SEO_SITE_URL = 'https://risakurniawan.web.id';
+const SEO_DEFAULT_OG_IMAGE = `${SEO_SITE_URL}/images/hero_creative_workspace_1793775537391.jpg`;
+
+const SEO_MONTH_MAP: Record<string, string> = {
+  jan: '01', januari: '01', january: '01',
+  feb: '02', februari: '02', february: '02',
+  mar: '03', maret: '03', march: '03',
+  apr: '04', april: '04',
+  mei: '05', may: '05',
+  jun: '06', juni: '06', june: '06',
+  jul: '07', juli: '07', july: '07',
+  agu: '08', ags: '08', agustus: '08', aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  okt: '10', oktober: '10', oct: '10', october: '10',
+  nov: '11', november: '11',
+  des: '12', desember: '12', dec: '12', december: '12',
+};
+
+function isSeoContentPublished(item: any, nowMs: number): boolean {
+  if (!item || typeof item !== 'object') return false;
+  if (item.publishStatus === 'archived') return false;
+  if (item.publishStatus !== 'scheduled') return true;
+  if (!item.scheduledAt) return true;
+  const targetMs = new Date(item.scheduledAt).getTime();
+  if (Number.isNaN(targetMs)) return true;
+  return targetMs <= nowMs;
+}
+
+function formatIsoDateForSitemap(dateInput?: string, fallbackIso?: string): string {
+  const fallback =
+    fallbackIso && /^\d{4}-\d{2}-\d{2}/.test(fallbackIso)
+      ? fallbackIso.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+  if (!dateInput || typeof dateInput !== 'string') return fallback;
+  const trimmed = dateInput.trim();
+  if (!trimmed) return fallback;
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+
+  const match = trimmed.match(/^(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})$/);
+  if (match) {
+    const day = match[1].padStart(2, '0');
+    const month = SEO_MONTH_MAP[match[2].toLowerCase()];
+    if (month) return `${match[3]}-${month}-${day}`;
+  }
+
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  return fallback;
+}
+
+function escapeSeoXml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeSeoHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toSafeOgImageUrl(imgPath?: string): string {
+  if (!imgPath || typeof imgPath !== 'string') return SEO_DEFAULT_OG_IMAGE;
+  const trimmed = imgPath.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) {
+    return SEO_DEFAULT_OG_IMAGE;
+  }
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return trimmed;
+  }
+  return `${SEO_SITE_URL}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
+
+function safeJsonLdString(jsonObj: Record<string, unknown>): string {
+  return JSON.stringify(jsonObj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
+function normalizeSeoRoutePath(rawPath: string): string {
+  const withoutQuery = String(rawPath || '/').split('?')[0].split('#')[0];
+  const collapsed = withoutQuery.replace(/\/+/g, '/');
+  const trimmed = collapsed.replace(/\/+$/, '');
+  return trimmed || '/';
+}
+
+const FALLBACK_PROJECTS = [
+  { slug: 'klinik-hardware-id', title: 'KlinikHardware.id — Website Profil & Reservasi Servis IT', shortDescription: 'Website profil usaha servis komputer dan laptop.' },
+  { slug: 'bumiaksara-store-ecommerce', title: 'BumiAksara Store — Platform E-Commerce Buku & Alat Tulis', shortDescription: 'Platform toko online modern dengan katalog responsif.' },
+  { slug: 'pt-surya-mega-integrasi', title: 'PT Surya Mega Integrasi — Website Korporat Sistem IT', shortDescription: 'Website korporat B2B infrastruktur dan solusi IT.' },
+  { slug: 'technusantara-portal-media', title: 'TechNusantara — Portal Berita & Media Teknologi', shortDescription: 'Portal media digital cepat dengan manajemen kategori.' },
+  { slug: 'edutalenta-hub-training', title: 'EduTalenta Hub — Platform Pelatihan & Kursus Digital', shortDescription: 'Website edukasi dan pendaftaran kelas online.' },
+  { slug: 'restotaste-cafe-emenu', title: 'RestoTaste Café — Sistem E-Menu & Pemesanan Meja', shortDescription: 'Aplikasi menu digital QR untuk kafe dan restoran.' },
+];
+
+const FALLBACK_TUTORIALS = [
+  { slug: 'instalasi-windows-11-bersih-laptop-baru', title: 'Panduan Lengkap Instalasi Bersih (Clean Install) Windows 11 di Laptop & PC', summary: 'Langkah sistematis melakukan instalasi ulang Windows 11.' },
+  { slug: 'panduan-troubleshooting-wifi-jaringan-kantor', title: 'Troubleshooting Wi-Fi Terhubung Tapi Tidak Ada Akses Internet', summary: 'Panduan perbaikan koneksi Wi-Fi dan reset DNS/Winsock.' },
+  { slug: 'troubleshooting-laptop-lemot-ssd', title: 'Mengatasi Laptop Lemot & Penggunaan Disk 100% di Windows', summary: 'Optimasi startup, background service, dan upgrade SSD.' },
+  { slug: 'cara-cek-kesehatan-ssd-dan-harddisk', title: 'Cara Cek Kesehatan SSD dan Harddisk (SMART Status)', summary: 'Pemeriksaan kesehatan drive menggunakan CrystalDiskInfo.' },
+  { slug: 'mengatasi-blue-screen-bsod-windows', title: 'Cara Mengatasi Blue Screen (BSOD) di Windows 10 dan Windows 11', summary: 'Diagnosa kode error BSOD, driver, dan file sistem SFC/DISM.' },
+  { slug: 'cara-membuat-bootable-usb-rufus', title: 'Cara Membuat Bootable USB Windows 11 dengan Rufus (UEFI GPT)', summary: 'Panduan lengkap menyiapkan flashdisk installer Windows.' },
+];
+
+const FALLBACK_ARTICLES = [
+  { slug: 'masa-depan-it-support-era-ai', title: 'Masa Depan IT Support di Era AI: Apakah Peran Teknisi Akan Tergantikan?', summary: 'Analisis pergeseran peran IT Support di era AI.' },
+  { slug: 'ssd-nvme-vs-sata-panduan-memilih', title: 'SSD NVMe vs SATA: Panduan Memilih Upgrade Penyimpanan Laptop', summary: 'Perbandingan kecepatan, kompatibilitas, dan rasio harga.' },
+  { slug: 'keamanan-siber-dasar-komputer-kantor', title: 'Keamanan Siber Dasar untuk Komputer Kantor dan Bisnis Kecil', summary: 'Langkah praktis melindungi data usaha dari phishing dan ransomware.' },
+  { slug: 'windows-defender-apakah-cukup', title: 'Apakah Windows Defender Sudah Cukup di Tahun 2026?', summary: 'Evaluasi kemampuan proteksi bawaan Windows 11.' },
+  { slug: 'pentingnya-thermal-paste-laptop', title: 'Pentingnya Penggantian Thermal Paste untuk Mencegah Overheating Laptop', summary: 'Dampak suhu CPU terhadap performa dan umur laptop.' },
+];
+
+function buildDynamicSitemapXml(content: any | null, contentUpdatedAt?: string | null): string {
+  const nowMs = Date.now();
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const globalLastMod = formatIsoDateForSitemap(contentUpdatedAt || undefined, todayIso);
+
+  const rawProjects =
+    Array.isArray(content?.projects) && content.projects.length > 0
+      ? content.projects
+      : FALLBACK_PROJECTS;
+  const rawTutorials =
+    Array.isArray(content?.tutorials) && content.tutorials.length > 0
+      ? content.tutorials
+      : FALLBACK_TUTORIALS;
+  const rawArticles =
+    Array.isArray(content?.articles) && content.articles.length > 0
+      ? content.articles
+      : FALLBACK_ARTICLES;
+
+  const publishedProjects = rawProjects.filter((p: any) => p && p.slug && p.publishStatus !== 'archived');
+  const publishedTutorials = rawTutorials.filter((t: any) => t && t.slug && isSeoContentPublished(t, nowMs));
+  const publishedArticles = rawArticles.filter((a: any) => a && a.slug && isSeoContentPublished(a, nowMs));
+
+  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
+    { loc: `${SEO_SITE_URL}/`, lastmod: globalLastMod, changefreq: 'weekly', priority: '1.0' },
+    { loc: `${SEO_SITE_URL}/projects`, lastmod: globalLastMod, changefreq: 'weekly', priority: '0.9' },
+    { loc: `${SEO_SITE_URL}/services`, lastmod: globalLastMod, changefreq: 'weekly', priority: '0.9' },
+    { loc: `${SEO_SITE_URL}/tutorials`, lastmod: globalLastMod, changefreq: 'weekly', priority: '0.9' },
+    { loc: `${SEO_SITE_URL}/articles`, lastmod: globalLastMod, changefreq: 'daily', priority: '0.9' },
+    { loc: `${SEO_SITE_URL}/designs`, lastmod: globalLastMod, changefreq: 'monthly', priority: '0.7' },
+    { loc: `${SEO_SITE_URL}/about`, lastmod: globalLastMod, changefreq: 'monthly', priority: '0.8' },
+    { loc: `${SEO_SITE_URL}/contact`, lastmod: globalLastMod, changefreq: 'monthly', priority: '0.8' },
+  ];
+
+  for (const project of publishedProjects) {
+    entries.push({
+      loc: `${SEO_SITE_URL}/project/${encodeURIComponent(String(project.slug))}`,
+      lastmod: formatIsoDateForSitemap(project.updatedDate || project.publishedDate, globalLastMod),
+      changefreq: 'monthly',
+      priority: '0.7',
+    });
+  }
+  for (const tutorial of publishedTutorials) {
+    entries.push({
+      loc: `${SEO_SITE_URL}/tutorial/${encodeURIComponent(String(tutorial.slug))}`,
+      lastmod: formatIsoDateForSitemap(tutorial.updatedDate || tutorial.publishedDate || tutorial.scheduledAt, globalLastMod),
+      changefreq: 'monthly',
+      priority: '0.8',
+    });
+  }
+  for (const article of publishedArticles) {
+    entries.push({
+      loc: `${SEO_SITE_URL}/article/${encodeURIComponent(String(article.slug))}`,
+      lastmod: formatIsoDateForSitemap(article.updatedDate || article.publishedDate || article.scheduledAt, globalLastMod),
+      changefreq: 'monthly',
+      priority: '0.8',
+    });
+  }
+
+  const seenLocs = new Set<string>();
+  const urlBlocks = entries
+    .filter((entry) => {
+      if (seenLocs.has(entry.loc)) return false;
+      seenLocs.add(entry.loc);
+      return true;
+    })
+    .map(
+      (u) => `  <url>
+    <loc>${escapeSeoXml(u.loc)}</loc>
+    <lastmod>${escapeSeoXml(u.lastmod)}</lastmod>
+    <changefreq>${u.changefreq}</changefreq>
+    <priority>${u.priority}</priority>
+  </url>`
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urlBlocks}
+</urlset>
+`;
+}
+
+function resolvePageSeoMetadata(rawPath: string, content: any | null, hasLoadedData = true) {
+  const cleanPath = normalizeSeoRoutePath(rawPath);
+  const nowMs = Date.now();
+  const profile = content?.profile || {};
+
+  const projects =
+    Array.isArray(content?.projects) && content.projects.length > 0
+      ? content.projects.filter((p: any) => p && p.publishStatus !== 'archived')
+      : FALLBACK_PROJECTS;
+  const services = Array.isArray(content?.services) ? content.services : [];
+  const tutorials = (
+    Array.isArray(content?.tutorials) && content.tutorials.length > 0
+      ? content.tutorials
+      : FALLBACK_TUTORIALS
+  ).filter((t: any) => t && isSeoContentPublished(t, nowMs));
+  const articles = (
+    Array.isArray(content?.articles) && content.articles.length > 0
+      ? content.articles
+      : FALLBACK_ARTICLES
+  ).filter((a: any) => a && isSeoContentPublished(a, nowMs));
+
+  const ownerName = profile.name || 'Risa Kurniawan';
+  const brandTitle = ownerName;
+  const defaultDesc =
+    'Website resmi Risa Kurniawan (risakurniawan.web.id) — Web Developer berbantuan AI, IT Support Specialist, dan Data Entry profesional di Indonesia. Jelajahi portofolio, tutorial IT, dan layanan jasa.';
+
+  const socialUrls =
+    Array.isArray(profile.socialMedia) && profile.socialMedia.length > 0
+      ? profile.socialMedia.map((s: any) => s.url).filter(Boolean)
+      : [
+          profile.githubUrl || 'https://github.com/risa7lavan',
+          profile.linkedinUrl || 'https://linkedin.com/in/risakurniawan',
+          profile.instagramUrl || 'https://instagram.com/risa7lavan',
+          profile.telegramUrl || 'https://t.me/risa7lavan',
+        ].filter(Boolean);
+
+  const personEntity: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${SEO_SITE_URL}/#person`,
+    name: ownerName,
+    givenName: 'Risa',
+    familyName: 'Kurniawan',
+    alternateName: ['R. Kurniawan', `${ownerName} Web Developer`, `${ownerName} IT Support`],
+    url: `${SEO_SITE_URL}/`,
+    mainEntityOfPage: { '@id': `${SEO_SITE_URL}/#profilepage` },
+    image: toSafeOgImageUrl(profile.avatarUrl || profile.heroImageUrl),
+    jobTitle: profile.roleTitle || 'Web Developer · IT Support Specialist · Data Entry Specialist',
+    description: profile.aboutShort || defaultDesc,
+    email: profile.email ? `mailto:${profile.email}` : 'mailto:risa7lavan@gmail.com',
+    telephone: profile.phone || '+6281297770752',
+    nationality: { '@type': 'Country', name: 'Indonesia' },
+    address: {
+      '@type': 'PostalAddress',
+      addressCountry: 'ID',
+      addressLocality: profile.location || 'Indonesia',
+    },
+    hasOccupation: [
+      { '@type': 'Occupation', name: 'Web Developer' },
+      { '@type': 'Occupation', name: 'IT Support Specialist' },
+      { '@type': 'Occupation', name: 'Data Entry Specialist' },
+    ],
+    sameAs: socialUrls,
+    knowsAbout: [
+      'Web Development',
+      'AI-Assisted Web Development',
+      'React',
+      'TypeScript',
+      'IT Support',
+      'Windows Troubleshooting',
+      'Computer Hardware & Networking',
+      'Data Entry Specialist',
+      'Microsoft Excel & Google Sheets',
+    ],
+  };
+
+  let statusCode = 200;
+  let path = cleanPath;
+  let title = `${ownerName} — Web Developer, IT Support & Data Entry`;
+  let description = defaultDesc;
+  let robots = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+  let ogType: 'website' | 'article' = 'website';
+  let image = toSafeOgImageUrl(profile.heroImageUrl);
+  const graph: Record<string, unknown>[] = [];
+  let noscriptExtra = '';
+
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    path = '/admin';
+    title = `Panel Admin — ${profile.brandTitle || 'RISA KURNIAWAN'}`;
+    description = 'Dashboard pengelolaan konten website.';
+    robots = 'noindex, nofollow';
+    noscriptExtra = `<p>${escapeSeoHtml(description)}</p>`;
+  } else if (cleanPath === '/projects') {
+    title = `Portofolio Proyek Website — ${ownerName}`;
+    description = `Kumpulan proyek pembuatan website modern, e-commerce, dan sistem informasi web yang dibangun oleh ${ownerName}.`;
+    graph.push(personEntity, {
+      '@type': 'CollectionPage',
+      url: `${SEO_SITE_URL}/projects`,
+      name: title,
+      description,
+      isPartOf: { '@id': `${SEO_SITE_URL}/#website` },
+    });
+    noscriptExtra = `<ul>${projects
+      .slice(0, 12)
+      .map((p: any) => `<li><a href="/project/${encodeURIComponent(p.slug)}">${escapeSeoHtml(p.title)}</a> — ${escapeSeoHtml(p.shortDescription)}</li>`)
+      .join('')}</ul>`;
+  } else if (cleanPath.startsWith('/project/')) {
+    const slug = decodeURIComponent(cleanPath.slice('/project/'.length));
+    const project = projects.find((p: any) => p.slug === slug);
+    if (project) {
+      path = `/project/${encodeURIComponent(project.slug)}`;
+      title = `${project.title} — Studi Kasus Web oleh ${ownerName}`;
+      description = project.shortDescription || project.purpose || defaultDesc;
+      image = toSafeOgImageUrl(project.thumbnail);
+      ogType = 'article';
+      graph.push(
+        personEntity,
+        {
+          '@type': 'CreativeWork',
+          name: project.title,
+          description,
+          url: `${SEO_SITE_URL}${path}`,
+          image,
+          author: { '@id': `${SEO_SITE_URL}/#person` },
+          keywords: Array.isArray(project.techStack) ? project.techStack.join(', ') : '',
+          dateCreated: project.year,
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+            { '@type': 'ListItem', position: 2, name: 'Proyek Web', item: `${SEO_SITE_URL}/projects` },
+            { '@type': 'ListItem', position: 3, name: project.title, item: `${SEO_SITE_URL}${path}` },
+          ],
+        }
+      );
+      noscriptExtra = `<article><p>${escapeSeoHtml(project.fullDescription || description)}</p></article>`;
+    } else {
+      statusCode = hasLoadedData ? 404 : 200;
+      path = `/project/${encodeURIComponent(slug)}`;
+      title = `Proyek Tidak Ditemukan — ${ownerName}`;
+      description = 'Halaman proyek yang Anda cari tidak tersedia atau telah diarsipkan.';
+      robots = 'noindex, follow';
+      noscriptExtra = `<p>${escapeSeoHtml(description)}</p>`;
+    }
+  } else if (cleanPath === '/services') {
+    title = `Jasa Pembuatan Website, IT Support & Data Entry — ${ownerName}`;
+    description = `Layanan profesional ${ownerName}: pembuatan website modern AI, servis & troubleshooting komputer/jaringan IT Support, dan pengolahan Data Entry presisi.`;
+    const activeServices = services.filter((s: any) => s.isActive !== false);
+    graph.push(
+      personEntity,
+      {
+        '@type': 'Service',
+        serviceType: 'Web Development, IT Support & Data Entry Services',
+        provider: { '@id': `${SEO_SITE_URL}/#person` },
+        areaServed: { '@type': 'Country', name: 'Indonesia' },
+        hasOfferCatalog: {
+          '@type': 'OfferCatalog',
+          name: 'Katalog Layanan Teknologi',
+          itemListElement: activeServices.map((srv: any) => ({
+            '@type': 'Offer',
+            itemOffered: {
+              '@type': 'Service',
+              name: srv.title,
+              description: srv.shortDescription,
+              category: srv.category,
+            },
+          })),
+        },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Jasa & Layanan', item: `${SEO_SITE_URL}/services` },
+        ],
+      }
+    );
+    noscriptExtra = `<ul>${activeServices
+      .map((s: any) => `<li><strong>${escapeSeoHtml(s.title)}</strong>: ${escapeSeoHtml(s.shortDescription)}</li>`)
+      .join('')}</ul>`;
+  } else if (cleanPath === '/tutorials') {
+    title = `Panduan & Tutorial IT Support Praktis — ${ownerName}`;
+    description = `Dokumentasi langkah demi langkah solusi teknis IT Support: instalasi Windows, troubleshooting Wi-Fi, BSOD, dan perawatan SSD oleh ${ownerName}.`;
+    graph.push(personEntity, {
+      '@type': 'CollectionPage',
+      url: `${SEO_SITE_URL}/tutorials`,
+      name: title,
+      description,
+    });
+    noscriptExtra = `<ul>${tutorials
+      .slice(0, 25)
+      .map((t: any) => `<li><a href="/tutorial/${encodeURIComponent(t.slug)}">${escapeSeoHtml(t.title)}</a> — ${escapeSeoHtml(t.summary)}</li>`)
+      .join('')}</ul>`;
+  } else if (cleanPath.startsWith('/tutorial/')) {
+    const slug = decodeURIComponent(cleanPath.slice('/tutorial/'.length));
+    const tutorial = tutorials.find((t: any) => t.slug === slug);
+    if (tutorial) {
+      path = `/tutorial/${encodeURIComponent(tutorial.slug)}`;
+      title = tutorial.seoTitle || `${tutorial.title} — Tutorial IT oleh ${ownerName}`;
+      description = tutorial.metaDescription || tutorial.summary || defaultDesc;
+      image = toSafeOgImageUrl(tutorial.thumbnail);
+      ogType = 'article';
+      const combinedKeywords = Array.from(
+        new Set(
+          [
+            tutorial.focusKeyword,
+            ...(Array.isArray(tutorial.supportingKeywords) ? tutorial.supportingKeywords : []),
+            tutorial.category,
+            tutorial.difficulty,
+          ].filter(Boolean)
+        )
+      );
+      graph.push(
+        personEntity,
+        {
+          '@type': 'HowTo',
+          name: tutorial.title,
+          description,
+          image,
+          totalTime: `PT${tutorial.readTimeMinutes || 10}M`,
+          keywords: combinedKeywords.join(', '),
+          step: Array.isArray(tutorial.steps)
+            ? tutorial.steps.map((s: any, idx: number) => ({
+                '@type': 'HowToStep',
+                position: s.stepNumber || idx + 1,
+                name: s.title,
+                text: s.description,
+              }))
+            : [],
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+            { '@type': 'ListItem', position: 2, name: 'Tutorial IT', item: `${SEO_SITE_URL}/tutorials` },
+            { '@type': 'ListItem', position: 3, name: tutorial.title, item: `${SEO_SITE_URL}${path}` },
+          ],
+        }
+      );
+      if (Array.isArray(tutorial.faqs) && tutorial.faqs.length > 0) {
+        graph.push({
+          '@type': 'FAQPage',
+          mainEntity: tutorial.faqs.map((faq: any) => ({
+            '@type': 'Question',
+            name: faq.question,
+            acceptedAnswer: { '@type': 'Answer', text: faq.answer },
+          })),
+        });
+      }
+      const stepsHtml = Array.isArray(tutorial.steps)
+        ? `<ol>${tutorial.steps.map((s: any) => `<li><h2>${escapeSeoHtml(s.title)}</h2><p>${escapeSeoHtml(s.description)}</p></li>`).join('')}</ol>`
+        : '';
+      noscriptExtra = `<article><p>${escapeSeoHtml(tutorial.introduction || tutorial.summary || description)}</p>${stepsHtml}</article>`;
+    } else {
+      statusCode = hasLoadedData ? 404 : 200;
+      path = `/tutorial/${encodeURIComponent(slug)}`;
+      title = `Tutorial Tidak Ditemukan — ${ownerName}`;
+      description = 'Tutorial IT yang Anda cari tidak tersedia atau telah diarsipkan.';
+      robots = 'noindex, follow';
+      noscriptExtra = `<p>${escapeSeoHtml(description)}</p>`;
+    }
+  } else if (cleanPath === '/articles') {
+    title = `Artikel & Wawasan Teknologi IT — ${ownerName}`;
+    description = `Artikel mendalam seputar perkembangan teknologi AI, panduan keamanan siber, perbandingan hardware, dan tips produktivitas IT oleh ${ownerName}.`;
+    graph.push(personEntity, {
+      '@type': 'Blog',
+      url: `${SEO_SITE_URL}/articles`,
+      name: title,
+      description,
+      author: { '@id': `${SEO_SITE_URL}/#person` },
+    });
+    noscriptExtra = `<ul>${articles
+      .slice(0, 25)
+      .map((a: any) => `<li><a href="/article/${encodeURIComponent(a.slug)}">${escapeSeoHtml(a.title)}</a> — ${escapeSeoHtml(a.summary)}</li>`)
+      .join('')}</ul>`;
+  } else if (cleanPath.startsWith('/article/')) {
+    const slug = decodeURIComponent(cleanPath.slice('/article/'.length));
+    const article = articles.find((a: any) => a.slug === slug);
+    if (article) {
+      path = `/article/${encodeURIComponent(article.slug)}`;
+      title = article.seoTitle || `${article.title} — ${ownerName}`;
+      description = article.metaDescription || article.summary || defaultDesc;
+      image = toSafeOgImageUrl(article.thumbnail);
+      ogType = 'article';
+      const combinedKeywords = Array.from(
+        new Set(
+          [
+            article.focusKeyword,
+            ...(Array.isArray(article.supportingKeywords) ? article.supportingKeywords : []),
+            ...(Array.isArray(article.tags) ? article.tags : []),
+          ].filter(Boolean)
+        )
+      );
+      graph.push(
+        personEntity,
+        {
+          '@type': 'BlogPosting',
+          headline: article.title,
+          description,
+          image,
+          url: `${SEO_SITE_URL}${path}`,
+          author: { '@id': `${SEO_SITE_URL}/#person` },
+          publisher: { '@id': `${SEO_SITE_URL}/#person` },
+          keywords: combinedKeywords.join(', '),
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+            { '@type': 'ListItem', position: 2, name: 'Artikel', item: `${SEO_SITE_URL}/articles` },
+            { '@type': 'ListItem', position: 3, name: article.title, item: `${SEO_SITE_URL}${path}` },
+          ],
+        }
+      );
+      if (Array.isArray(article.faqs) && article.faqs.length > 0) {
+        graph.push({
+          '@type': 'FAQPage',
+          mainEntity: article.faqs.map((faq: any) => ({
+            '@type': 'Question',
+            name: faq.question,
+            acceptedAnswer: { '@type': 'Answer', text: faq.answer },
+          })),
+        });
+      }
+      const sectionsHtml = Array.isArray(article.sections)
+        ? article.sections
+            .map(
+              (sec: any) =>
+                `<section><h2>${escapeSeoHtml(sec.heading)}</h2>${(Array.isArray(sec.paragraphs) ? sec.paragraphs : [])
+                  .map((p: string) => `<p>${escapeSeoHtml(p)}</p>`)
+                  .join('')}</section>`
+            )
+            .join('')
+        : '';
+      noscriptExtra = `<article><p>${escapeSeoHtml(article.summary || description)}</p>${sectionsHtml}</article>`;
+    } else {
+      statusCode = hasLoadedData ? 404 : 200;
+      path = `/article/${encodeURIComponent(slug)}`;
+      title = `Artikel Tidak Ditemukan — ${ownerName}`;
+      description = 'Artikel yang Anda cari tidak tersedia atau telah diarsipkan.';
+      robots = 'noindex, follow';
+      noscriptExtra = `<p>${escapeSeoHtml(description)}</p>`;
+    }
+  } else if (cleanPath === '/designs') {
+    title = `Galeri Desain & Identitas Visual — ${ownerName}`;
+    description = `Eksplorasi desain visual, poster tipografi Swiss, dan sistem identitas merek oleh ${ownerName}.`;
+    graph.push(personEntity, {
+      '@type': 'CollectionPage',
+      url: `${SEO_SITE_URL}/designs`,
+      name: title,
+      description,
+    });
+  } else if (cleanPath === '/about') {
+    title = `${ownerName} — Profil Resmi, Keahlian & Perjalanan Karier`;
+    description = `Kenali profil lengkap ${ownerName} (${profile.roleTitle || 'Web Developer · IT Support Specialist · Data Entry Specialist'}): latar belakang teknis, matriks keahlian web development, IT Support, dan data entry.`;
+    graph.push(
+      personEntity,
+      {
+        '@type': 'ProfilePage',
+        url: `${SEO_SITE_URL}/about`,
+        name: title,
+        mainEntity: { '@id': `${SEO_SITE_URL}/#person` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Tentang', item: `${SEO_SITE_URL}/about` },
+        ],
+      }
+    );
+    noscriptExtra = Array.isArray(profile.aboutFull)
+      ? profile.aboutFull.map((p: string) => `<p>${escapeSeoHtml(p)}</p>`).join('')
+      : '';
+  } else if (cleanPath === '/contact') {
+    title = `Hubungi ${ownerName} — Konsultasi Web, IT Support & Data Entry`;
+    description = `Konsultasikan kebutuhan pembuatan website, perbaikan komputer/jaringan IT Support, atau jasa entri data dengan ${ownerName} via WhatsApp atau email.`;
+    graph.push(
+      personEntity,
+      {
+        '@type': 'ContactPage',
+        url: `${SEO_SITE_URL}/contact`,
+        name: title,
+        description,
+        mainEntity: { '@id': `${SEO_SITE_URL}/#person` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Beranda', item: `${SEO_SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Kontak', item: `${SEO_SITE_URL}/contact` },
+        ],
+      }
+    );
+  } else {
+    path = '/';
+    title = `${ownerName} — Web Developer, IT Support & Data Entry`;
+    graph.push(
+      {
+        '@type': 'WebSite',
+        '@id': `${SEO_SITE_URL}/#website`,
+        url: `${SEO_SITE_URL}/`,
+        name: ownerName,
+        alternateName: [
+          profile.brandTitle || 'RISA KURNIAWAN',
+          'R. Kurniawan',
+          `Portofolio ${ownerName}`,
+          'risakurniawan.web.id',
+        ],
+        description,
+        inLanguage: 'id-ID',
+        publisher: { '@id': `${SEO_SITE_URL}/#person` },
+      },
+      personEntity,
+      {
+        '@type': 'ProfilePage',
+        '@id': `${SEO_SITE_URL}/#profilepage`,
+        url: `${SEO_SITE_URL}/`,
+        name: `${ownerName} — Portofolio & Ruang Kerja Digital Resmi`,
+        isPartOf: { '@id': `${SEO_SITE_URL}/#website` },
+        mainEntity: { '@id': `${SEO_SITE_URL}/#person` },
+      }
+    );
+  }
+
+  const canonicalUrl = `${SEO_SITE_URL}${path === '/' ? '/' : path}`;
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': graph.length > 0 ? graph : [personEntity],
+  };
+
+  const noscriptHtml = `<noscript>
+      <main>
+        <h1>${escapeSeoHtml(title)}</h1>
+        <p>${escapeSeoHtml(description)}</p>
+${noscriptExtra ? `        ${noscriptExtra}\n` : ''}        <nav aria-label="Navigasi Halaman Utama">
+          <ul>
+            <li><a href="/">Beranda — Risa Kurniawan</a></li>
+            <li><a href="/about">Tentang Risa Kurniawan</a></li>
+            <li><a href="/services">Jasa &amp; Layanan IT</a></li>
+            <li><a href="/projects">Portofolio Proyek Website</a></li>
+            <li><a href="/tutorials">Tutorial &amp; Dokumentasi IT Support</a></li>
+            <li><a href="/articles">Artikel &amp; Wawasan Teknologi</a></li>
+            <li><a href="/designs">Galeri Desain</a></li>
+            <li><a href="/contact">Hubungi Risa Kurniawan</a></li>
+          </ul>
+        </nav>
+      </main>
+    </noscript>`;
+
+  return { statusCode, path, title, description, canonicalUrl, robots, ogType, image, brandTitle, jsonLd, noscriptHtml };
+}
+
+function injectSeoIntoHtml(htmlTemplate: string, seo: ReturnType<typeof resolvePageSeoMetadata>): string {
+  const safeTitle = escapeSeoHtml(seo.title);
+  const safeDesc = escapeSeoHtml(seo.description);
+  const safeRobots = escapeSeoHtml(seo.robots);
+  const safeCanonical = escapeSeoHtml(seo.canonicalUrl);
+  const safeImage = escapeSeoHtml(seo.image);
+  const safeBrand = escapeSeoHtml(seo.brandTitle);
+  const safeJsonLd = safeJsonLdString(seo.jsonLd);
+
+  const headBlock = `<!-- SEO_META_START -->
+    <title>${safeTitle}</title>
+    <meta name="description" content="${safeDesc}" />
+    <meta name="robots" id="robots-meta" content="${safeRobots}" />
+    <meta name="author" content="Risa Kurniawan" />
+    <meta name="application-name" content="Risa Kurniawan" />
+    <meta name="apple-mobile-web-app-title" content="Risa Kurniawan" />
+    <meta name="theme-color" content="#1C1917" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" id="canonical-link" href="${safeCanonical}" />
+    <meta property="og:type" content="${seo.ogType}" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:url" id="og-url-meta" content="${safeCanonical}" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDesc}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:alt" content="${safeTitle}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:site_name" content="${safeBrand}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDesc}" />
+    <meta name="twitter:image" content="${safeImage}" />
+    <!-- SEO_META_END -->`;
+
+  const jsonLdBlock = `<!-- SEO_JSONLD_START -->
+    <script id="dynamic-seo-jsonld" type="application/ld+json">${safeJsonLd}</script>
+    <!-- SEO_JSONLD_END -->`;
+
+  const noscriptBlock = `<!-- SEO_NOSCRIPT_START -->
+    ${seo.noscriptHtml}
+    <!-- SEO_NOSCRIPT_END -->`;
+
+  let output = htmlTemplate;
+  output = output.replace(/<!--\s*SEO_META_START\s*-->[\s\S]*?<!--\s*SEO_META_END\s*-->/, headBlock);
+  output = output.replace(/<!--\s*SEO_JSONLD_START\s*-->[\s\S]*?<!--\s*SEO_JSONLD_END\s*-->/, jsonLdBlock);
+  output = output.replace(/<!--\s*SEO_NOSCRIPT_START\s*-->[\s\S]*?<!--\s*SEO_NOSCRIPT_END\s*-->/, noscriptBlock);
+  return output;
+}
+
 function sendRaw(res: ApiResponse, code: number, contentType: string, body: string) {
   if (typeof res.setHeader === 'function') {
     res.setHeader('Content-Type', contentType);
@@ -240,7 +941,6 @@ async function getHtmlTemplate(req: ApiRequest): Promise<string> {
     }
   }
 
-  // Fallback: fetch static index.html from allowed production/Vercel host
   const rawHostHeader = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
   const allowedHost = /^(risakurniawan\.web\.id|www\.risakurniawan\.web\.id|[a-z0-9-]+\.vercel\.app)$/i.test(rawHostHeader)
     ? rawHostHeader
@@ -309,6 +1009,17 @@ async function readContentRowWithTimeout(timeoutMs = 8000): Promise<{ value: any
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  try {
+    return await handleApiRequest(req, res);
+  } catch (err: any) {
+    console.error('[Vercel API] Unhandled runtime error:', err);
+    if (res && typeof res.status === 'function') {
+      return sendError(res, 500, 'Terjadi gangguan sementara pada server.');
+    }
+  }
+}
+
+async function handleApiRequest(req: ApiRequest, res: ApiResponse) {
   setNoCacheHeaders(res);
 
   const requestUrl = new URL(req.url || '/', 'https://production.invalid');
@@ -364,7 +1075,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (isConfigured) {
       try {
-        const rows = await supabaseRequest(`site_content?key=eq.${encodeURIComponent(contentKey)}&select=key,updated_at`);
+        const rows = await supabaseRequest(
+          `site_content?key=eq.${encodeURIComponent(contentKey)}&select=key,updated_at`,
+          { signal: AbortSignal.timeout(8000) }
+        );
         databaseConnected = true;
         hasContentRow = Array.isArray(rows) && rows.length > 0;
         contentUpdatedAt = rows?.[0]?.updated_at || null;
