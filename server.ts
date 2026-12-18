@@ -72,9 +72,37 @@ async function supabaseRequest(path: string, init: RequestInit = {}) {
   }
 }
 
-async function readContentRow() {
-  const rows = await supabaseRequest(`site_content?key=eq.${encodeURIComponent(contentKey)}&select=value,updated_at`);
-  return rows?.[0] || null;
+type SeoCacheEntry = {
+  value: any;
+  updated_at?: string;
+  cachedAt: number;
+};
+
+const SEO_CACHE_FRESH_MS = 60_000;
+const SEO_CACHE_STALE_MS = 15 * 60_000;
+let seoContentCache: SeoCacheEntry | null = null;
+let seoInFlightRead: Promise<{ value: any; updated_at?: string; loaded: boolean }> | null = null;
+
+function updateSeoContentCache(value: any, updated_at?: string) {
+  if (value && typeof value === 'object') {
+    seoContentCache = {
+      value,
+      updated_at,
+      cachedAt: Date.now()
+    };
+  }
+}
+
+async function readContentRow(signal?: AbortSignal) {
+  const rows = await supabaseRequest(
+    `site_content?key=eq.${encodeURIComponent(contentKey)}&select=value,updated_at`,
+    signal ? { signal } : {}
+  );
+  const row = rows?.[0] || null;
+  if (row?.value) {
+    updateSeoContentCache(row.value, row.updated_at);
+  }
+  return row;
 }
 
 async function readContent() {
@@ -163,11 +191,14 @@ async function writeContent(value: any) {
     );
   }
 
-  return supabaseRequest('site_content', {
+  const savedAt = new Date().toISOString();
+  const result = await supabaseRequest('site_content', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ key: contentKey, value: payloadToStore, updated_at: new Date().toISOString() })
+    body: JSON.stringify({ key: contentKey, value: payloadToStore, updated_at: savedAt })
   });
+  updateSeoContentCache(payloadToStore, savedAt);
+  return result;
 }
 
 function setNoCacheHeaders(res: express.Response) {
@@ -2501,24 +2532,52 @@ app.all('/api/ai/autopilot', async (req, res) => {
 // =========================================================================
 // 2.5. DYNAMIC SITEMAP.XML & SERVER-SIDE SEO INJECTION
 // =========================================================================
-async function readContentRowSafe(timeoutMs = 3500): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+function refreshSeoCacheFromSupabase(timeoutMs = 8000): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+  if (seoInFlightRead) {
+    return seoInFlightRead;
+  }
+
+  seoInFlightRead = (async () => {
+    try {
+      const row = await readContentRow(AbortSignal.timeout(timeoutMs));
+      if (row?.value) {
+        return { value: row.value, updated_at: row.updated_at, loaded: true };
+      }
+      return { value: null, loaded: true };
+    } catch {
+      return seoContentCache
+        ? { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true }
+        : { value: null, loaded: false };
+    } finally {
+      seoInFlightRead = null;
+    }
+  })();
+
+  return seoInFlightRead;
+}
+
+async function readContentRowSafe(timeoutMs = 8000): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
   if (!supabaseUrl || !supabaseServiceKey) {
     return { value: null, loaded: false };
   }
-  try {
-    const row = await Promise.race([
-      readContentRow(),
-      new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Supabase SEO timeout')), timeoutMs)),
-    ]);
-    return { value: row?.value || null, updated_at: row?.updated_at, loaded: true };
-  } catch (err) {
-    console.warn('[Server SEO] Fallback to baseline data:', err);
-    return { value: null, loaded: false };
+
+  const now = Date.now();
+  if (seoContentCache) {
+    const age = now - seoContentCache.cachedAt;
+    if (age < SEO_CACHE_FRESH_MS) {
+      return { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true };
+    }
+    if (age < SEO_CACHE_STALE_MS) {
+      void refreshSeoCacheFromSupabase(timeoutMs);
+      return { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true };
+    }
   }
+
+  return refreshSeoCacheFromSupabase(timeoutMs);
 }
 
 app.get('/sitemap.xml', async (_req, res) => {
-  const { value, updated_at } = await readContentRowSafe(3500);
+  const { value, updated_at } = await readContentRowSafe(8000);
   const xml = buildDynamicSitemapXml(value, updated_at);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
@@ -2548,6 +2607,9 @@ function isHtmlPageRequest(req: express.Request): boolean {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
+  // Pre-warm SEO content cache in background without blocking startup
+  void readContentRowSafe(8000);
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2561,7 +2623,7 @@ async function startServer() {
       try {
         const templatePath = path.join(__dirname, 'index.html');
         const rawTemplate = fs.readFileSync(templatePath, 'utf8');
-        const { value, loaded } = await readContentRowSafe(3000);
+        const { value, loaded } = await readContentRowSafe(8000);
         const seo = resolvePageSeoMetadata(req.path, value, loaded);
         const injectedHtml = injectSeoIntoHtml(rawTemplate, seo);
         const transformedHtml = await vite.transformIndexHtml(req.originalUrl, injectedHtml);
@@ -2582,7 +2644,7 @@ async function startServer() {
     app.get('*', async (req, res) => {
       const distHtmlPath = path.join(__dirname, 'dist', 'index.html');
       const rawTemplate = fs.readFileSync(distHtmlPath, 'utf8');
-      const { value, loaded } = await readContentRowSafe(3500);
+      const { value, loaded } = await readContentRowSafe(8000);
       const seo = resolvePageSeoMetadata(req.path, value, loaded);
       const injectedHtml = injectSeoIntoHtml(rawTemplate, seo);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

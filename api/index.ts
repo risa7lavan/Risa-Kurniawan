@@ -86,9 +86,37 @@ async function supabaseRequest(path: string, init: RequestInit = {}) {
   }
 }
 
-async function readContentRow() {
-  const rows = await supabaseRequest(`site_content?key=eq.${encodeURIComponent(contentKey)}&select=value,updated_at`);
-  return rows?.[0] || null;
+type SeoCacheEntry = {
+  value: any;
+  updated_at?: string;
+  cachedAt: number;
+};
+
+const SEO_CACHE_FRESH_MS = 60_000;
+const SEO_CACHE_STALE_MS = 15 * 60_000;
+let seoContentCache: SeoCacheEntry | null = null;
+let seoInFlightRead: Promise<{ value: any; updated_at?: string; loaded: boolean }> | null = null;
+
+function updateSeoContentCache(value: any, updated_at?: string) {
+  if (value && typeof value === 'object') {
+    seoContentCache = {
+      value,
+      updated_at,
+      cachedAt: Date.now(),
+    };
+  }
+}
+
+async function readContentRow(signal?: AbortSignal) {
+  const rows = await supabaseRequest(
+    `site_content?key=eq.${encodeURIComponent(contentKey)}&select=value,updated_at`,
+    signal ? { signal } : {}
+  );
+  const row = rows?.[0] || null;
+  if (row?.value) {
+    updateSeoContentCache(row.value, row.updated_at);
+  }
+  return row;
 }
 
 async function readContent() {
@@ -235,21 +263,49 @@ async function getHtmlTemplate(req: ApiRequest): Promise<string> {
   return `<!doctype html><html lang="id"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><!-- SEO_META_START --><title>Risa Kurniawan</title><!-- SEO_META_END --><!-- SEO_JSONLD_START --><!-- SEO_JSONLD_END --></head><body><div id="root"></div><!-- SEO_NOSCRIPT_START --><!-- SEO_NOSCRIPT_END --></body></html>`;
 }
 
-async function readContentRowWithTimeout(timeoutMs = 3500): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+function refreshSeoCacheFromSupabase(timeoutMs = 8000): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
+  if (seoInFlightRead) {
+    return seoInFlightRead;
+  }
+
+  seoInFlightRead = (async () => {
+    try {
+      const row = await readContentRow(AbortSignal.timeout(timeoutMs));
+      if (row?.value) {
+        return { value: row.value, updated_at: row.updated_at, loaded: true };
+      }
+      return { value: null, loaded: true };
+    } catch {
+      return seoContentCache
+        ? { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true }
+        : { value: null, loaded: false };
+    } finally {
+      seoInFlightRead = null;
+    }
+  })();
+
+  return seoInFlightRead;
+}
+
+async function readContentRowWithTimeout(timeoutMs = 8000): Promise<{ value: any; updated_at?: string; loaded: boolean }> {
   const { isConfigured } = getSupabaseConfig();
   if (!isConfigured) {
     return { value: null, loaded: false };
   }
-  try {
-    const row = await Promise.race([
-      readContentRow(),
-      new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Supabase SEO timeout')), timeoutMs)),
-    ]);
-    return { value: row?.value || null, updated_at: row?.updated_at, loaded: true };
-  } catch (err) {
-    console.warn('[Vercel SEO] Fallback to baseline data:', err);
-    return { value: null, loaded: false };
+
+  const now = Date.now();
+  if (seoContentCache) {
+    const age = now - seoContentCache.cachedAt;
+    if (age < SEO_CACHE_FRESH_MS) {
+      return { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true };
+    }
+    if (age < SEO_CACHE_STALE_MS) {
+      void refreshSeoCacheFromSupabase(timeoutMs);
+      return { value: seoContentCache.value, updated_at: seoContentCache.updated_at, loaded: true };
+    }
   }
+
+  return refreshSeoCacheFromSupabase(timeoutMs);
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -264,7 +320,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   // 0. DYNAMIC SITEMAP.XML FROM SUPABASE
   if ((path === '/api/sitemap.xml' || path === '/sitemap.xml') && (req.method === 'GET' || req.method === 'HEAD')) {
-    const { value, updated_at } = await readContentRowWithTimeout(3500);
+    const { value, updated_at } = await readContentRowWithTimeout(8000);
     const xml = buildDynamicSitemapXml(value, updated_at);
     if (typeof res.setHeader === 'function') {
       res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
@@ -279,7 +335,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const routeParam = requestUrl.searchParams.get('route') || '';
     const targetRoute = `/${routeParam.replace(/^\/+/, '')}`;
     const [{ value, loaded }, template] = await Promise.all([
-      readContentRowWithTimeout(3500),
+      readContentRowWithTimeout(8000),
       getHtmlTemplate(req),
     ]);
     const seo = resolvePageSeoMetadata(targetRoute, value, loaded);
@@ -487,20 +543,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         );
       }
 
+      const savedAt = new Date().toISOString();
       await supabaseRequest('site_content', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify({
           key: contentKey,
           value: payloadToStore,
-          updated_at: new Date().toISOString(),
+          updated_at: savedAt,
         }),
       });
+      updateSeoContentCache(payloadToStore, savedAt);
 
       return res.status(200).json({
         success: true,
         message: 'Konten berhasil disimpan secara permanen ke database Supabase.',
-        timestamp: new Date().toISOString(),
+        timestamp: savedAt,
       });
     } catch (error: any) {
       console.error('[Vercel API] Content write failed:', error);
@@ -2665,6 +2723,7 @@ RULES:
           updated_at: nowIso,
         }),
       });
+      updateSeoContentCache(updatedContent, nowIso);
 
       return res.status(200).json({
         success: true,
