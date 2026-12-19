@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, User, ArrowLeft, Eye, EyeOff, KeyRound } from 'lucide-react';
+import { Lock, User, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { useAppData } from '../../context/DataContext';
 
 interface AdminLoginProps {
@@ -40,9 +40,11 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onBackToSite }) => {
       <div className="w-full max-w-md bg-stone-950 border border-stone-800 rounded-2xl shadow-2xl p-8 space-y-6">
         {/* Brand / Title Header */}
         <div className="space-y-2 text-center">
-          <div className="w-12 h-12 bg-stone-900 border border-stone-800 rounded-xl flex items-center justify-center mx-auto text-[#BEF264]">
-            <KeyRound className="w-6 h-6" />
-          </div>
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png"
+            alt="Logo Risa Kurniawan"
+            className="w-14 h-14 rounded-2xl object-contain mx-auto shadow-md"
+          />
           <h1 className="text-2xl font-extrabold text-white tracking-tight">
             Portal Kelola Konten
           </h1>

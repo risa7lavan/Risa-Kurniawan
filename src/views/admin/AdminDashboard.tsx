@@ -1175,7 +1175,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToSite }) 
           {/* Brand header */}
           <div className="p-5 border-b border-stone-800 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 bg-[#84cc16] rounded-xs" />
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png"
+                alt={`Logo ${profile.brandTitle}`}
+                className="w-8 h-8 rounded-lg object-contain shrink-0"
+              />
               <div>
                 <span className="font-extrabold text-sm text-white tracking-tight block">
                   {profile.brandTitle}

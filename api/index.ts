@@ -876,7 +876,9 @@ function injectSeoIntoHtml(htmlTemplate: string, seo: ReturnType<typeof resolveP
     <meta name="application-name" content="Risa Kurniawan" />
     <meta name="apple-mobile-web-app-title" content="Risa Kurniawan" />
     <meta name="theme-color" content="#1C1917" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png" />
+    <link rel="shortcut icon" type="image/png" href="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png" />
+    <link rel="apple-touch-icon" href="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png" />
     <link rel="canonical" id="canonical-link" href="${safeCanonical}" />
     <meta property="og:type" content="${seo.ogType}" />
     <meta property="og:locale" content="id_ID" />

@@ -27,8 +27,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 sm:gap-8">
           {/* Brand & Mission */}
           <div className="md:col-span-2 space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 bg-[#BEF264] rounded-xs" aria-hidden="true" />
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png"
+                alt={`Logo ${profile.brandTitle}`}
+                className="w-9 h-9 rounded-lg object-contain shrink-0"
+              />
               <span className="font-extrabold tracking-tight text-xl text-white">
                 {profile.brandTitle}
               </span>

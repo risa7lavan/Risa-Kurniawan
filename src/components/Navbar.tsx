@@ -60,8 +60,12 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={(e) => handleLinkClick('home', e)}
           className="text-left group cursor-pointer focus:outline-none shrink-0"
         >
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-[#84cc16] rounded-xs" aria-hidden="true" />
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/Gemini_Generated_Image_2213e6881f624701_5c7f11bd.png"
+              alt={`Logo ${profile.brandTitle}`}
+              className="w-8 h-8 rounded-lg object-contain shrink-0"
+            />
             <span className="font-extrabold tracking-tight text-lg text-stone-900 group-hover:text-stone-700 transition-colors whitespace-nowrap">
               {profile.brandTitle}
             </span>
